@@ -1,0 +1,25 @@
+# Python virtual environment
+.venv/
+
+# Python temporary files
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Test and code-check caches
+.pytest_cache/
+.ruff_cache/
+
+# Local databases (may contain real excavation records)
+*.db
+*.sqlite
+*.sqlite3
+
+# Local project data and backups
+/data/
+/backups/
+
+# Secrets and passwords
+.env
