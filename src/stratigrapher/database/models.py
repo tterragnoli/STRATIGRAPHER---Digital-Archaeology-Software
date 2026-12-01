@@ -46,3 +46,23 @@ class StratigraphicRelationshipDB(Base):
     to_us: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     relationship_type: Mapped[str] = mapped_column(String(50), nullable=False)
     notes: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+
+
+class FindDB(Base):
+    """Database representation of an archaeological find."""
+
+    __tablename__ = "finds"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    find_number: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    us_number: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    project_id: Mapped[str] = mapped_column(
+        String(100), nullable=False, index=True
+    )
+    material: Mapped[str] = mapped_column(String(100), nullable=False)
+    category: Mapped[str] = mapped_column(String(50), nullable=False)
+    description: Mapped[str] = mapped_column(String(1000), nullable=False)
+    measurements: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    chronology: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    storage_location: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    notes: Mapped[str | None] = mapped_column(String(2000), nullable=True)

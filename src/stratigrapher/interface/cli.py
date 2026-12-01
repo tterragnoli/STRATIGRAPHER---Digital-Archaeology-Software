@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from stratigrapher.database import (
+    FindRepository,
     StratigraphicUnitRepository,
     create_db_engine,
     create_session_factory,
@@ -18,6 +19,8 @@ from stratigrapher.database import (
 )
 from stratigrapher.database.models import StratigraphicRelationshipDB
 from stratigrapher.models import (
+    Find,
+    FindCategory,
     RelationshipType,
     StratigraphicRelationship,
     StratigraphicType,
@@ -59,6 +62,28 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
     )
 
+    find_parser = commands.add_parser("add-find", help="add an archaeological find")
+    find_parser.add_argument(
+        "--database",
+        type=Path,
+        default=Path("stratigrapher.db"),
+        help="database file path (default: stratigrapher.db)",
+    )
+    find_parser.add_argument("--find-number", type=int, required=True)
+    find_parser.add_argument("--us-number", type=int, required=True)
+    find_parser.add_argument("--project-id", required=True)
+    find_parser.add_argument("--material", required=True)
+    find_parser.add_argument(
+        "--category",
+        choices=[item.value for item in FindCategory],
+        required=True,
+    )
+    find_parser.add_argument("--description", required=True)
+    find_parser.add_argument("--measurements")
+    find_parser.add_argument("--chronology")
+    find_parser.add_argument("--storage-location")
+    find_parser.add_argument("--notes")
+
     list_parser = commands.add_parser("list-us", help="list stratigraphic units")
     list_parser.add_argument(
         "--database",
@@ -67,6 +92,29 @@ def _build_parser() -> argparse.ArgumentParser:
         help="database file path (default: stratigrapher.db)",
     )
     list_parser.add_argument("--project-id", required=True)
+
+    list_finds_parser = commands.add_parser(
+        "list-finds", help="list a project's archaeological finds"
+    )
+    list_finds_parser.add_argument(
+        "--database",
+        type=Path,
+        default=Path("stratigrapher.db"),
+        help="database file path (default: stratigrapher.db)",
+    )
+    list_finds_parser.add_argument("--project-id", required=True)
+
+    list_finds_by_us_parser = commands.add_parser(
+        "list-finds-by-us", help="list finds from a stratigraphic unit"
+    )
+    list_finds_by_us_parser.add_argument(
+        "--database",
+        type=Path,
+        default=Path("stratigrapher.db"),
+        help="database file path (default: stratigrapher.db)",
+    )
+    list_finds_by_us_parser.add_argument("--us-number", type=int, required=True)
+    list_finds_by_us_parser.add_argument("--project-id", required=True)
 
     harris_parser = commands.add_parser(
         "harris", help="generate a Harris Matrix PNG"
@@ -136,6 +184,91 @@ def _add_unit(
         engine.dispose()
 
     print(f"Added US {saved_unit.us_number} to project {saved_unit.project_id}.")
+    return 0
+
+
+def _add_find(
+    database_path: Path,
+    find_number: int,
+    us_number: int,
+    project_id: str,
+    material: str,
+    category: str,
+    description: str,
+    measurements: str | None,
+    chronology: str | None,
+    storage_location: str | None,
+    notes: str | None,
+) -> int:
+    """Create and save an archaeological find from command-line arguments."""
+    try:
+        find = Find(
+            find_number=find_number,
+            us_number=us_number,
+            project_id=project_id,
+            material=material,
+            category=FindCategory(category),
+            description=description,
+            measurements=measurements,
+            chronology=chronology,
+            storage_location=storage_location,
+            notes=notes,
+        )
+    except ValidationError as error:
+        for detail in error.errors():
+            field = ".".join(str(part) for part in detail["loc"])
+            print(f"{field}: {detail['msg']}", file=sys.stderr)
+        return 2
+
+    engine = create_db_engine(database_path)
+    try:
+        session_factory = create_session_factory(engine)
+        with session_factory() as session:
+            saved_find = FindRepository(session).add(find)
+    except SQLAlchemyError as error:
+        print(f"Could not save find: {error}", file=sys.stderr)
+        return 1
+    finally:
+        engine.dispose()
+
+    print(
+        f"Added find {saved_find.find_number} from US {saved_find.us_number} "
+        f"to project {saved_find.project_id}."
+    )
+    return 0
+
+
+def _list_finds(
+    database_path: Path,
+    project_id: str,
+    us_number: int | None = None,
+) -> int:
+    """Print project finds, optionally filtered by stratigraphic unit."""
+    engine = create_db_engine(database_path)
+    try:
+        session_factory = create_session_factory(engine)
+        with session_factory() as session:
+            repository = FindRepository(session)
+            finds = (
+                repository.list_all(project_id)
+                if us_number is None
+                else repository.list_by_us(us_number, project_id)
+            )
+    except SQLAlchemyError as error:
+        print(f"Could not list finds: {error}", file=sys.stderr)
+        return 1
+    finally:
+        engine.dispose()
+
+    if not finds:
+        print("No finds found.")
+        return 0
+
+    for find in finds:
+        print(
+            f"Find {find.find_number} | US {find.us_number} | {find.material} | "
+            f"{find.category} | {find.description}"
+        )
     return 0
 
 
@@ -235,6 +368,28 @@ def main(argv: list[str] | None = None) -> int:
             args.site,
             args.description,
             args.stratigraphic_type,
+        )
+    if args.command == "add-find":
+        return _add_find(
+            args.database,
+            args.find_number,
+            args.us_number,
+            args.project_id,
+            args.material,
+            args.category,
+            args.description,
+            args.measurements,
+            args.chronology,
+            args.storage_location,
+            args.notes,
+        )
+    if args.command == "list-finds":
+        return _list_finds(args.database, args.project_id)
+    if args.command == "list-finds-by-us":
+        return _list_finds(
+            args.database,
+            args.project_id,
+            args.us_number,
         )
     if args.command == "list-us":
         return _list_units(args.database, args.project_id)

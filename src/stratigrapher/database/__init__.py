@@ -7,13 +7,19 @@ from stratigrapher.database.connection import (
     init_db,
 )
 from stratigrapher.database.models import (
+    FindDB,
     StratigraphicRelationshipDB,
     StratigraphicUnitDB,
 )
-from stratigrapher.database.repository import StratigraphicUnitRepository
+from stratigrapher.database.repository import (
+    FindRepository,
+    StratigraphicUnitRepository,
+)
 
 __all__ = [
     "Base",
+    "FindDB",
+    "FindRepository",
     "StratigraphicRelationshipDB",
     "StratigraphicUnitDB",
     "StratigraphicUnitRepository",

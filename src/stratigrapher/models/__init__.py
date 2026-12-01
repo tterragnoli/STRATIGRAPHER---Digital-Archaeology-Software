@@ -1,5 +1,6 @@
 """Data models for STRATIGRAPHER."""
 
+from stratigrapher.models.find import Find, FindCategory
 from stratigrapher.models.project import Project
 from stratigrapher.models.site import Site
 from stratigrapher.models.stratigraphic_relationship import (
@@ -14,6 +15,8 @@ from stratigrapher.models.stratigraphic_unit import (
 
 __all__ = [
     "INVERSE_RELATIONSHIPS",
+    "Find",
+    "FindCategory",
     "Project",
     "RelationshipType",
     "Site",
