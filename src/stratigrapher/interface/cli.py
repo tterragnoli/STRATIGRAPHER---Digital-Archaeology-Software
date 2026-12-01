@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from pydantic import ValidationError
 from sqlalchemy import select
+from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
 
 from stratigrapher.database import (
     FindDB,
@@ -38,16 +41,16 @@ from stratigrapher.models import (
 from stratigrapher.stratigraphy import HarrisMatrix, StratigraphicGraph
 
 
-def _add_export_arguments(parser: argparse.ArgumentParser) -> None:
-    """Add common database, project, and output arguments to an export command."""
-    parser.add_argument(
-        "--database",
-        type=Path,
-        default=Path("stratigrapher.db"),
-        help="database file path (default: stratigrapher.db)",
-    )
-    parser.add_argument("--project-id", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+@contextmanager
+def _open_database(
+    database_path: Path,
+) -> Iterator[tuple[Engine, sessionmaker[Session]]]:
+    """Open a database engine and dispose it after the operation."""
+    engine = create_db_engine(database_path)
+    try:
+        yield engine, create_session_factory(engine)
+    finally:
+        engine.dispose()
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -58,23 +61,29 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
-    init_parser = commands.add_parser("init-db", help="initialize the database")
-    init_parser.add_argument(
+    database_arguments = argparse.ArgumentParser(add_help=False)
+    database_arguments.add_argument(
         "--database",
         type=Path,
         default=Path("stratigrapher.db"),
         help="database file path (default: stratigrapher.db)",
     )
 
-    add_parser = commands.add_parser("add-us", help="add a stratigraphic unit")
-    add_parser.add_argument(
-        "--database",
-        type=Path,
-        default=Path("stratigrapher.db"),
-        help="database file path (default: stratigrapher.db)",
+    project_arguments = argparse.ArgumentParser(add_help=False)
+    project_arguments.add_argument("--project-id", required=True)
+
+    commands.add_parser(
+        "init-db",
+        help="initialize the database",
+        parents=[database_arguments],
+    )
+
+    add_parser = commands.add_parser(
+        "add-us",
+        help="add a stratigraphic unit",
+        parents=[database_arguments, project_arguments],
     )
     add_parser.add_argument("--us-number", type=int, required=True)
-    add_parser.add_argument("--project-id", required=True)
     add_parser.add_argument("--site", required=True)
     add_parser.add_argument("--description", required=True)
     add_parser.add_argument(
@@ -83,16 +92,13 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
     )
 
-    find_parser = commands.add_parser("add-find", help="add an archaeological find")
-    find_parser.add_argument(
-        "--database",
-        type=Path,
-        default=Path("stratigrapher.db"),
-        help="database file path (default: stratigrapher.db)",
+    find_parser = commands.add_parser(
+        "add-find",
+        help="add an archaeological find",
+        parents=[database_arguments, project_arguments],
     )
     find_parser.add_argument("--find-number", type=int, required=True)
     find_parser.add_argument("--us-number", type=int, required=True)
-    find_parser.add_argument("--project-id", required=True)
     find_parser.add_argument("--material", required=True)
     find_parser.add_argument(
         "--category",
@@ -105,37 +111,24 @@ def _build_parser() -> argparse.ArgumentParser:
     find_parser.add_argument("--storage-location")
     find_parser.add_argument("--notes")
 
-    list_parser = commands.add_parser("list-us", help="list stratigraphic units")
-    list_parser.add_argument(
-        "--database",
-        type=Path,
-        default=Path("stratigrapher.db"),
-        help="database file path (default: stratigrapher.db)",
+    commands.add_parser(
+        "list-us",
+        help="list stratigraphic units",
+        parents=[database_arguments, project_arguments],
     )
-    list_parser.add_argument("--project-id", required=True)
 
-    list_finds_parser = commands.add_parser(
-        "list-finds", help="list a project's archaeological finds"
+    commands.add_parser(
+        "list-finds",
+        help="list a project's archaeological finds",
+        parents=[database_arguments, project_arguments],
     )
-    list_finds_parser.add_argument(
-        "--database",
-        type=Path,
-        default=Path("stratigrapher.db"),
-        help="database file path (default: stratigrapher.db)",
-    )
-    list_finds_parser.add_argument("--project-id", required=True)
 
     list_finds_by_us_parser = commands.add_parser(
-        "list-finds-by-us", help="list finds from a stratigraphic unit"
-    )
-    list_finds_by_us_parser.add_argument(
-        "--database",
-        type=Path,
-        default=Path("stratigrapher.db"),
-        help="database file path (default: stratigrapher.db)",
+        "list-finds-by-us",
+        help="list finds from a stratigraphic unit",
+        parents=[database_arguments, project_arguments],
     )
     list_finds_by_us_parser.add_argument("--us-number", type=int, required=True)
-    list_finds_by_us_parser.add_argument("--project-id", required=True)
 
     export_commands = (
         ("export-us-csv", "export project US records to CSV"),
@@ -144,17 +137,17 @@ def _build_parser() -> argparse.ArgumentParser:
         ("export-finds-excel", "export project finds to Excel"),
     )
     for command, help_text in export_commands:
-        export_parser = commands.add_parser(command, help=help_text)
-        _add_export_arguments(export_parser)
+        export_parser = commands.add_parser(
+            command,
+            help=help_text,
+            parents=[database_arguments, project_arguments],
+        )
+        export_parser.add_argument("--output", type=Path, required=True)
 
     harris_parser = commands.add_parser(
-        "harris", help="generate a Harris Matrix PNG"
-    )
-    harris_parser.add_argument(
-        "--database",
-        type=Path,
-        default=Path("stratigrapher.db"),
-        help="database file path (default: stratigrapher.db)",
+        "harris",
+        help="generate a Harris Matrix PNG",
+        parents=[database_arguments, project_arguments],
     )
     harris_parser.add_argument(
         "--output",
@@ -162,20 +155,17 @@ def _build_parser() -> argparse.ArgumentParser:
         required=True,
         help="output PNG path",
     )
-    harris_parser.add_argument("--project-id", required=True)
     return parser
 
 
 def _init_database(database_path: Path) -> int:
     """Initialize the database schema."""
-    engine = create_db_engine(database_path)
     try:
-        init_db(engine)
+        with _open_database(database_path) as (engine, _):
+            init_db(engine)
     except SQLAlchemyError as error:
         print(f"Could not initialize database: {error}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
     print(f"Database initialized: {database_path}")
     return 0
 
@@ -203,16 +193,15 @@ def _add_unit(
             print(f"{field}: {detail['msg']}", file=sys.stderr)
         return 2
 
-    engine = create_db_engine(database_path)
     try:
-        session_factory = create_session_factory(engine)
-        with session_factory() as session:
+        with (
+            _open_database(database_path) as (_, session_factory),
+            session_factory() as session,
+        ):
             saved_unit = StratigraphicUnitRepository(session).add(unit)
     except SQLAlchemyError as error:
         print(f"Could not save stratigraphic unit: {error}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
 
     print(f"Added US {saved_unit.us_number} to project {saved_unit.project_id}.")
     return 0
@@ -251,16 +240,15 @@ def _add_find(
             print(f"{field}: {detail['msg']}", file=sys.stderr)
         return 2
 
-    engine = create_db_engine(database_path)
     try:
-        session_factory = create_session_factory(engine)
-        with session_factory() as session:
+        with (
+            _open_database(database_path) as (_, session_factory),
+            session_factory() as session,
+        ):
             saved_find = FindRepository(session).add(find)
     except SQLAlchemyError as error:
         print(f"Could not save find: {error}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
 
     print(
         f"Added find {saved_find.find_number} from US {saved_find.us_number} "
@@ -275,10 +263,11 @@ def _list_finds(
     us_number: int | None = None,
 ) -> int:
     """Print project finds, optionally filtered by stratigraphic unit."""
-    engine = create_db_engine(database_path)
     try:
-        session_factory = create_session_factory(engine)
-        with session_factory() as session:
+        with (
+            _open_database(database_path) as (_, session_factory),
+            session_factory() as session,
+        ):
             repository = FindRepository(session)
             finds = (
                 repository.list_all(project_id)
@@ -288,8 +277,6 @@ def _list_finds(
     except SQLAlchemyError as error:
         print(f"Could not list finds: {error}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
 
     if not finds:
         print("No finds found.")
@@ -305,16 +292,15 @@ def _list_finds(
 
 def _list_units(database_path: Path, project_id: str) -> int:
     """Print all stratigraphic units for a project."""
-    engine = create_db_engine(database_path)
     try:
-        session_factory = create_session_factory(engine)
-        with session_factory() as session:
+        with (
+            _open_database(database_path) as (_, session_factory),
+            session_factory() as session,
+        ):
             units = StratigraphicUnitRepository(session).list_all(project_id)
     except SQLAlchemyError as error:
         print(f"Could not list stratigraphic units: {error}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
 
     if not units:
         print("No stratigraphic units found.")
@@ -335,10 +321,11 @@ def _export_units(
     exporter: Callable[[list[StratigraphicUnitDB], Path], None],
 ) -> int:
     """Export a project's stratigraphic units."""
-    engine = create_db_engine(database_path)
     try:
-        session_factory = create_session_factory(engine)
-        with session_factory() as session:
+        with (
+            _open_database(database_path) as (_, session_factory),
+            session_factory() as session,
+        ):
             units = StratigraphicUnitRepository(session).list_all(project_id)
         exporter(units, output_path)
     except SQLAlchemyError as error:
@@ -347,8 +334,6 @@ def _export_units(
     except OSError as error:
         print(f"Could not write unit export: {error}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
 
     print(f"Exported {len(units)} units to {output_path}")
     return 0
@@ -361,10 +346,11 @@ def _export_finds(
     exporter: Callable[[list[FindDB], Path], None],
 ) -> int:
     """Export a project's archaeological finds."""
-    engine = create_db_engine(database_path)
     try:
-        session_factory = create_session_factory(engine)
-        with session_factory() as session:
+        with (
+            _open_database(database_path) as (_, session_factory),
+            session_factory() as session,
+        ):
             finds = FindRepository(session).list_all(project_id)
         exporter(finds, output_path)
     except SQLAlchemyError as error:
@@ -373,8 +359,6 @@ def _export_finds(
     except OSError as error:
         print(f"Could not write find export: {error}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
 
     print(f"Exported {len(finds)} finds to {output_path}")
     return 0
@@ -386,10 +370,11 @@ def _generate_harris_matrix(
     output_path: Path,
 ) -> int:
     """Load a project's units and relationships, then save a matrix image."""
-    engine = create_db_engine(database_path)
     try:
-        session_factory = create_session_factory(engine)
-        with session_factory() as session:
+        with (
+            _open_database(database_path) as (_, session_factory),
+            session_factory() as session,
+        ):
             units = StratigraphicUnitRepository(session).list_all(project_id)
             relationships = list(
                 session.scalars(select(StratigraphicRelationshipDB)).all()
@@ -397,8 +382,6 @@ def _generate_harris_matrix(
     except SQLAlchemyError as error:
         print(f"Could not load stratigraphic data: {error}", file=sys.stderr)
         return 1
-    finally:
-        engine.dispose()
 
     graph = StratigraphicGraph()
     for unit in units:
@@ -441,76 +424,76 @@ def _generate_harris_matrix(
 def main(argv: list[str] | None = None) -> int:
     """Run the STRATIGRAPHER command-line interface."""
     args = _build_parser().parse_args(argv)
-    if args.command == "init-db":
-        return _init_database(args.database)
-    if args.command == "add-us":
-        return _add_unit(
-            args.database,
-            args.us_number,
-            args.project_id,
-            args.site,
-            args.description,
-            args.stratigraphic_type,
-        )
-    if args.command == "add-find":
-        return _add_find(
-            args.database,
-            args.find_number,
-            args.us_number,
-            args.project_id,
-            args.material,
-            args.category,
-            args.description,
-            args.measurements,
-            args.chronology,
-            args.storage_location,
-            args.notes,
-        )
-    if args.command == "list-finds":
-        return _list_finds(args.database, args.project_id)
-    if args.command == "list-finds-by-us":
-        return _list_finds(
-            args.database,
-            args.project_id,
-            args.us_number,
-        )
-    if args.command == "export-us-csv":
-        return _export_units(
-            args.database,
-            args.project_id,
-            args.output,
+    handlers: dict[str, Callable[[argparse.Namespace], int]] = {
+        "init-db": lambda options: _init_database(options.database),
+        "add-us": lambda options: _add_unit(
+            options.database,
+            options.us_number,
+            options.project_id,
+            options.site,
+            options.description,
+            options.stratigraphic_type,
+        ),
+        "add-find": lambda options: _add_find(
+            options.database,
+            options.find_number,
+            options.us_number,
+            options.project_id,
+            options.material,
+            options.category,
+            options.description,
+            options.measurements,
+            options.chronology,
+            options.storage_location,
+            options.notes,
+        ),
+        "list-finds": lambda options: _list_finds(
+            options.database,
+            options.project_id,
+        ),
+        "list-finds-by-us": lambda options: _list_finds(
+            options.database,
+            options.project_id,
+            options.us_number,
+        ),
+        "export-us-csv": lambda options: _export_units(
+            options.database,
+            options.project_id,
+            options.output,
             export_units_to_csv,
-        )
-    if args.command == "export-finds-csv":
-        return _export_finds(
-            args.database,
-            args.project_id,
-            args.output,
+        ),
+        "export-finds-csv": lambda options: _export_finds(
+            options.database,
+            options.project_id,
+            options.output,
             export_finds_to_csv,
-        )
-    if args.command == "export-us-excel":
-        return _export_units(
-            args.database,
-            args.project_id,
-            args.output,
+        ),
+        "export-us-excel": lambda options: _export_units(
+            options.database,
+            options.project_id,
+            options.output,
             export_units_to_excel,
-        )
-    if args.command == "export-finds-excel":
-        return _export_finds(
-            args.database,
-            args.project_id,
-            args.output,
+        ),
+        "export-finds-excel": lambda options: _export_finds(
+            options.database,
+            options.project_id,
+            options.output,
             export_finds_to_excel,
-        )
-    if args.command == "list-us":
-        return _list_units(args.database, args.project_id)
-    if args.command == "harris":
-        return _generate_harris_matrix(
-            args.database,
-            args.project_id,
-            args.output,
-        )
-    return 2
+        ),
+        "list-us": lambda options: _list_units(
+            options.database,
+            options.project_id,
+        ),
+        "harris": lambda options: _generate_harris_matrix(
+            options.database,
+            options.project_id,
+            options.output,
+        ),
+    }
+    handler = handlers.get(args.command)
+    if handler is None:
+        return 2
+    return handler(args)
 
 
 if __name__ == "__main__":
