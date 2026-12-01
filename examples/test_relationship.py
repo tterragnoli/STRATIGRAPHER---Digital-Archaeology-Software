@@ -62,7 +62,8 @@ def main() -> None:
         (RelationshipType.CUTS, RelationshipType.CUT_BY),
         (RelationshipType.FILLS, RelationshipType.FILLED_BY),
         (RelationshipType.OVERLIES, RelationshipType.UNDERLIES),
-        (RelationshipType.ABUTS, RelationshipType.ABUTS),
+        (RelationshipType.ABUTS, RelationshipType.ABUTTED_BY),
+        (RelationshipType.ABUTTED_BY, RelationshipType.ABUTS),
         (RelationshipType.SAME_AS, RelationshipType.SAME_AS),
     ]
     for rel_type, expected_inverse in pairs:

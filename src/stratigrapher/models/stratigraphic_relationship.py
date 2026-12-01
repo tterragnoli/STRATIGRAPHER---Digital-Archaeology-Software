@@ -17,6 +17,7 @@ class RelationshipType(str, Enum):
     FILLS = "fills"
     FILLED_BY = "filled_by"
     ABUTS = "abuts"
+    ABUTTED_BY = "abutted_by"
     SAME_AS = "same_as"
     OVERLIES = "overlies"
     UNDERLIES = "underlies"
@@ -29,7 +30,8 @@ INVERSE_RELATIONSHIPS: dict[RelationshipType, RelationshipType] = {
     RelationshipType.CUT_BY: RelationshipType.CUTS,
     RelationshipType.FILLS: RelationshipType.FILLED_BY,
     RelationshipType.FILLED_BY: RelationshipType.FILLS,
-    RelationshipType.ABUTS: RelationshipType.ABUTS,
+    RelationshipType.ABUTS: RelationshipType.ABUTTED_BY,
+    RelationshipType.ABUTTED_BY: RelationshipType.ABUTS,
     RelationshipType.SAME_AS: RelationshipType.SAME_AS,
     RelationshipType.OVERLIES: RelationshipType.UNDERLIES,
     RelationshipType.UNDERLIES: RelationshipType.OVERLIES,

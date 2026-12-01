@@ -19,7 +19,7 @@ class StratigraphicGraph:
         self._graph.add_node(us_number)
 
     def add_relationship(self, relationship: StratigraphicRelationship) -> None:
-        """Add units and record an upper-to-lower edge when order is known."""
+        """Add units and record an upper-to-lower edge unless the order is unknown."""
         from_us = relationship.from_us
         to_us = relationship.to_us
         relationship_type = relationship.relationship_type
@@ -30,6 +30,7 @@ class StratigraphicGraph:
             RelationshipType.COVERED_BY,
             RelationshipType.CUT_BY,
             RelationshipType.FILLED_BY,
+            RelationshipType.ABUTTED_BY,
             RelationshipType.UNDERLIES,
         }:
             self._graph.add_edge(
@@ -37,10 +38,7 @@ class StratigraphicGraph:
                 from_us,
                 type=relationship.inverse_type.value,
             )
-        elif relationship_type not in {
-            RelationshipType.SAME_AS,
-            RelationshipType.ABUTS,
-        }:
+        elif relationship_type != RelationshipType.SAME_AS:
             self._graph.add_edge(
                 from_us,
                 to_us,
