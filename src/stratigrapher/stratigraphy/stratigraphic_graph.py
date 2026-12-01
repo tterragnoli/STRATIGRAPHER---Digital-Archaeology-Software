@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import networkx as nx
 
-from stratigrapher.models import StratigraphicRelationship
+from stratigrapher.models import RelationshipType, StratigraphicRelationship
 
 
 class StratigraphicGraph:
@@ -19,12 +19,33 @@ class StratigraphicGraph:
         self._graph.add_node(us_number)
 
     def add_relationship(self, relationship: StratigraphicRelationship) -> None:
-        """Add a directed relationship edge between its source and target units."""
-        self._graph.add_edge(
-            relationship.from_us,
-            relationship.to_us,
-            type=relationship.relationship_type.value,
-        )
+        """Add units and record an upper-to-lower edge when order is known."""
+        from_us = relationship.from_us
+        to_us = relationship.to_us
+        relationship_type = relationship.relationship_type
+        self.add_unit(from_us)
+        self.add_unit(to_us)
+
+        if relationship_type in {
+            RelationshipType.COVERED_BY,
+            RelationshipType.CUT_BY,
+            RelationshipType.FILLED_BY,
+            RelationshipType.UNDERLIES,
+        }:
+            self._graph.add_edge(
+                to_us,
+                from_us,
+                type=relationship.inverse_type.value,
+            )
+        elif relationship_type not in {
+            RelationshipType.SAME_AS,
+            RelationshipType.ABUTS,
+        }:
+            self._graph.add_edge(
+                from_us,
+                to_us,
+                type=relationship_type.value,
+            )
 
     def has_cycle(self) -> bool:
         """Return whether the graph contains a directed cycle."""
