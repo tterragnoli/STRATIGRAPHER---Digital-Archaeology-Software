@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -11,13 +12,21 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from stratigrapher.database import (
+    FindDB,
     FindRepository,
+    StratigraphicUnitDB,
     StratigraphicUnitRepository,
     create_db_engine,
     create_session_factory,
     init_db,
 )
 from stratigrapher.database.models import StratigraphicRelationshipDB
+from stratigrapher.exports import (
+    export_finds_to_csv,
+    export_finds_to_excel,
+    export_units_to_csv,
+    export_units_to_excel,
+)
 from stratigrapher.models import (
     Find,
     FindCategory,
@@ -27,6 +36,18 @@ from stratigrapher.models import (
     StratigraphicUnit,
 )
 from stratigrapher.stratigraphy import HarrisMatrix, StratigraphicGraph
+
+
+def _add_export_arguments(parser: argparse.ArgumentParser) -> None:
+    """Add common database, project, and output arguments to an export command."""
+    parser.add_argument(
+        "--database",
+        type=Path,
+        default=Path("stratigrapher.db"),
+        help="database file path (default: stratigrapher.db)",
+    )
+    parser.add_argument("--project-id", required=True)
+    parser.add_argument("--output", type=Path, required=True)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -115,6 +136,16 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     list_finds_by_us_parser.add_argument("--us-number", type=int, required=True)
     list_finds_by_us_parser.add_argument("--project-id", required=True)
+
+    export_commands = (
+        ("export-us-csv", "export project US records to CSV"),
+        ("export-finds-csv", "export project finds to CSV"),
+        ("export-us-excel", "export project US records to Excel"),
+        ("export-finds-excel", "export project finds to Excel"),
+    )
+    for command, help_text in export_commands:
+        export_parser = commands.add_parser(command, help=help_text)
+        _add_export_arguments(export_parser)
 
     harris_parser = commands.add_parser(
         "harris", help="generate a Harris Matrix PNG"
@@ -297,6 +328,58 @@ def _list_units(database_path: Path, project_id: str) -> int:
     return 0
 
 
+def _export_units(
+    database_path: Path,
+    project_id: str,
+    output_path: Path,
+    exporter: Callable[[list[StratigraphicUnitDB], Path], None],
+) -> int:
+    """Export a project's stratigraphic units."""
+    engine = create_db_engine(database_path)
+    try:
+        session_factory = create_session_factory(engine)
+        with session_factory() as session:
+            units = StratigraphicUnitRepository(session).list_all(project_id)
+        exporter(units, output_path)
+    except SQLAlchemyError as error:
+        print(f"Could not load units for export: {error}", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"Could not write unit export: {error}", file=sys.stderr)
+        return 1
+    finally:
+        engine.dispose()
+
+    print(f"Exported {len(units)} units to {output_path}")
+    return 0
+
+
+def _export_finds(
+    database_path: Path,
+    project_id: str,
+    output_path: Path,
+    exporter: Callable[[list[FindDB], Path], None],
+) -> int:
+    """Export a project's archaeological finds."""
+    engine = create_db_engine(database_path)
+    try:
+        session_factory = create_session_factory(engine)
+        with session_factory() as session:
+            finds = FindRepository(session).list_all(project_id)
+        exporter(finds, output_path)
+    except SQLAlchemyError as error:
+        print(f"Could not load finds for export: {error}", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"Could not write find export: {error}", file=sys.stderr)
+        return 1
+    finally:
+        engine.dispose()
+
+    print(f"Exported {len(finds)} finds to {output_path}")
+    return 0
+
+
 def _generate_harris_matrix(
     database_path: Path,
     project_id: str,
@@ -390,6 +473,34 @@ def main(argv: list[str] | None = None) -> int:
             args.database,
             args.project_id,
             args.us_number,
+        )
+    if args.command == "export-us-csv":
+        return _export_units(
+            args.database,
+            args.project_id,
+            args.output,
+            export_units_to_csv,
+        )
+    if args.command == "export-finds-csv":
+        return _export_finds(
+            args.database,
+            args.project_id,
+            args.output,
+            export_finds_to_csv,
+        )
+    if args.command == "export-us-excel":
+        return _export_units(
+            args.database,
+            args.project_id,
+            args.output,
+            export_units_to_excel,
+        )
+    if args.command == "export-finds-excel":
+        return _export_finds(
+            args.database,
+            args.project_id,
+            args.output,
+            export_finds_to_excel,
         )
     if args.command == "list-us":
         return _list_units(args.database, args.project_id)
